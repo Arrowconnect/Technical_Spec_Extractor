@@ -1,184 +1,82 @@
-# Technical Spec_Engine Frontend
+# QC Document Assistant (RAG)
 
-A modern React frontend application for uploading files and processing them through a technical specification extraction workflow. Features user authentication, drag-and-drop file upload, and real-time processing results.
+Upload a technical specification. The app answers a standard QC checklist and any extra question, and shows the exact words and page behind every answer.
 
-## Features
+QC engineers normally read long specifications page by page to find each requirement. This tool finds them, so the engineer can confirm instead of search.
 
-- 🔐 **User Authentication** - Secure login/signup system
-- 📁 **File Upload** - Drag & drop interface supporting PDF, DOC, DOCX, TXT
-- ⚡ **Real-time Processing** - Direct integration with technical specification extraction workflow
-- 📊 **Results Display** - View, copy, and download extracted content
-- 🎨 **Modern UI** - Beautiful, responsive design with Tailwind CSS
-- 🔒 **Secure** - JWT-based authentication with token management
+## How it works
 
-## Quick Start
+```mermaid
+flowchart LR
+    A[PDF, DOCX or TXT] --> F{Same text<br/>seen before?}
+    F -- yes --> R[(Saved results)]
+    F -- no --> G{QC document?}
+    G -- no --> X[Refused]
+    G -- yes --> C[Chunks + embeddings] --> D[(PostgreSQL + pgvector)]
+    Q[Checklist or question] --> S[Search by meaning + exact words]
+    D --> S --> L[LLM answers with exact quotes]
+    L --> V[Code checks quote and numbers]
+    V --> O[Answer + quote + page]
+    O --> R
+```
 
-### 1. Install Dependencies
+| Problem | Solution |
+|---|---|
+| The AI invents a value | It must copy the exact words. Plain code checks that the words and numbers are in the document, and removes the answer if not |
+| A real quote answers the wrong question (X52 values for X65) | A code rule refuses grades that are not in the text, and a second AI call compares the subject |
+| Long documents hide codes such as `ASTM E309` | Search by meaning and by exact words, combined with reciprocal rank fusion |
+| Two people check the same document | The text is hashed. The same text reuses the saved embeddings, checklist and confirmed answers |
+| Someone uploads a CV | One small AI call refuses unrelated files before the main cost |
+| Scanned pages | They are listed in a warning, so "Not found" is not misunderstood |
+| Strangers use the public link | Team password, signed cookie, limit on wrong passwords, daily cost limits |
+
+## Results
+
+Measured with made-up documents, `gpt-4.1-mini` and `text-embedding-3-small`:
+
+| Test | Meaning only | Meaning + exact words |
+|---|---|---|
+| 1,000 pages (A): facts found, with the correct page | 6 of 20 | **20 of 20** |
+| 1,000 pages (B): other facts, reworded questions | not measured | **20 of 20** |
+| Questions that A and B do not answer: refused | 5 of 5 (A) | **10 of 10** |
+
+A 1,000-page text PDF is ready in about 12 seconds.
+
+## Project layout
+
+```
+app/
+  main.py         web API
+  auth.py         team password and session cookie
+  documents.py    read files, fingerprint, chunks
+  search.py       search by meaning and exact words
+  ai.py           every OpenAI call
+  verify.py       proof that an answer is in the document (no AI)
+  qc.py           checklist and questions
+  categories.py   the QC categories
+  db.py, schema.sql   PostgreSQL + pgvector
+  static/index.html   the page
+tests/            real database, fake AI
+docs/             deployment guide and a sample document
+```
+
+## Run it on your computer
+
+You need [uv](https://docs.astral.sh/uv/) and Docker.
 
 ```bash
-npm install
+docker compose up -d          # local database
+cp .env.example .env          # then add your OpenAI key and a password
+uv run uvicorn app.main:app --port 8010
 ```
 
-### 2. Environment Setup
+Open http://127.0.0.1:8010 and try [docs/sample-specification.txt](docs/sample-specification.txt). Run the tests with `uv run pytest`.
 
-Create a `.env.local` file in the root directory and add your N8N webhook URL:
+To put it online, see [docs/deploy-vercel.md](docs/deploy-vercel.md).
 
-```env
-NEXT_PUBLIC_N8N_WEBHOOK_URL=https://n8n.arrowpipes.site/webhook/b918489b-0898-4b69-a91d-eb7277ab9dca
-```
+## Limits
 
-### 3. Run the Application
-
-```bash
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) in your browser.
-
-## Technical Specification Extraction Workflow Configuration
-
-Your N8N workflow should:
-
-1. **Accept POST requests** with multipart/form-data containing a `file` field
-2. **Process the uploaded file** (extract text, analyze content, etc.)
-3. **Return a response** in one of these formats:
-   - Plain text: `"extracted content here"`
-   - JSON object: `{"message": "extracted content", "status": "success"}`
-   - JSON with text field: `{"text": "extracted content"}`
-
-### Example Technical Specification Extraction Workflow
-
-1. **Webhook Trigger** - Accepts file uploads
-2. **Extract from File** - Processes PDF/DOC files 
-3. **Message Model** - Formats the response
-4. **Respond to Webhook** - Returns the result
-
-## Project Structure
-
-```
-├── app/
-│   ├── globals.css        # Global styles
-│   ├── layout.tsx         # Root layout
-│   └── page.tsx          # Main page component
-├── components/
-│   ├── FileUpload.tsx     # File upload component
-│   ├── LoginForm.tsx      # Authentication form
-│   ├── Logo.tsx          # Company logo component
-│   └── ResultDisplay.tsx  # Results display component
-├── hooks/
-│   └── useAuth.tsx       # Authentication hook
-├── lib/
-│   └── api.ts            # API client functions
-├── public/
-│   └── images/           # Static images (logo, background)
-└── README.md
-```
-
-## Authentication
-
-The app includes a simple authentication system with predefined credentials:
-
-- **Login**: Use the provided username and password
-- **Session Management**: Automatic token storage and logout
-- **Protected Routes**: Dashboard requires authentication
-
-**Default Credentials:**
-- **Username:** admin
-- **Password:** password123
-
-> **Note**: This is a demo implementation with hardcoded credentials. For production, implement proper user management and database storage.
-
-## File Upload
-
-Supports multiple file formats:
-- **PDF** (.pdf)
-- **Microsoft Word** (.doc, .docx)
-- **Text Files** (.txt)
-
-Maximum file size: 10MB
-
-## API Integration
-
-The frontend communicates with your N8N webhook via:
-
-```typescript
-// Send file to N8N webhook
-const formData = new FormData()
-formData.append('file', file)
-
-const response = await fetch(N8N_WEBHOOK_URL, {
-  method: 'POST',
-  body: formData
-})
-```
-
-## Customization
-
-### Styling
-- Built with **Tailwind CSS**
-- Custom components in `app/globals.css`
-- Responsive design for mobile and desktop
-
-### Adding File Types
-Update the `accept` property in `components/FileUpload.tsx`:
-
-```typescript
-accept: {
-  'application/pdf': ['.pdf'],
-  'your/mime-type': ['.ext']
-}
-```
-
-### Technical Specification Extraction Integration
-Update the webhook URL in `lib/api.ts` or via environment variables.
-
-## Production Deployment
-
-1. **Build the application**:
-   ```bash
-   npm run build
-   ```
-
-2. **Set production environment variables**:
-   - Update `NEXT_PUBLIC_N8N_WEBHOOK_URL` to your production technical specification extraction instance
-   - Configure proper CORS settings
-
-3. **Deploy** to your preferred hosting platform (Vercel, Netlify, etc.)
-
-## Security Notes
-
-- Implement proper user storage (database) for production
-- Add rate limiting for file uploads
-- Validate file types and sizes server-side
-- Use HTTPS in production
-
-## Troubleshooting
-
-### Common Issues
-
-1. **CORS Errors**: Ensure your N8N instance allows requests from your frontend domain
-2. **File Upload Fails**: Check file size limits and supported formats
-3. **Authentication Issues**: Verify login credentials
-4. **Technical Specification Extraction Connection**: Confirm webhook URL and workflow instance accessibility
-
-### Debug Mode
-
-Add console logging to track API calls:
-
-```typescript
-// In lib/api.ts
-console.log('Sending request to:', N8N_WEBHOOK_URL)
-console.log('Response:', response.data)
-```
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
-
-## License
-
-MIT License - feel free to use this project for your own applications.
+- **Pictures are not read.** Scanned pages need OCR first. The app shows which pages it could not read.
+- **The checklist is not a full list for very long documents.** Each category reads the 12 best chunks. On the two 1,000-page tests it listed 19 and 14 of 20 known facts. A QC engineer must review the result.
+- **One team, one password.** Everyone who logs in can see and delete all documents.
+- **Document text is sent to OpenAI and saved in your database.** Upload only documents you are allowed to share this way.
